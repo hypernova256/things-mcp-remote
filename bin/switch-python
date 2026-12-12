@@ -7,7 +7,8 @@
 #
 #   bin/switch-python prepare 3.14.11    install it next to the current one and
 #                                        print the two grants to make for it
-#   bin/switch-python activate 3.14.11   check the firewall grant, rebuild the
+#   bin/switch-python activate 3.14.11 [--firewall-checked]
+#                                        check the firewall grant, rebuild the
 #                                        venv on it from the lock, point
 #                                        TMR_PYTHON at it, restart and run
 #                                        healthcheck.py (its real Things read
@@ -26,10 +27,10 @@ export UV_CACHE_DIR="$D/.uv-cache"
 
 die() { echo "!! $*" >&2; exit 1; }
 cfg() { sed -n "s/^$1=//p" "$D/config.env" | tail -1; }
-usage() { echo "usage: switch-python prepare|activate <version, e.g. 3.14.11>" >&2; exit 2; }
+usage() { echo "usage: switch-python prepare <version> | activate <version> [--firewall-checked]" >&2; exit 2; }
 
-[[ $# == 2 ]] || usage
-action=$1 ver=$2
+[[ $# == 2 || ( $# == 3 && "$1" == activate && "$3" == --firewall-checked ) ]] || usage
+action=$1 ver=$2 fw_checked=${3:+1}
 [[ "$ver" =~ ^3\.[0-9]+\.[0-9]+$ ]] || usage
 cd "$D"
 [[ -f config.env ]] || die "$D/config.env missing"
@@ -67,14 +68,24 @@ activate)
     [[ -x "$NEW_PY" ]] || die "not installed; run: bin/switch-python prepare $ver"
     real=$(realpath "$NEW_PY")
     [[ "$real" != "$(realpath "$OLD_PY")" ]] || die "already running on $ver"
-    # Checked here because the health check can't catch it: it connects from
-    # this host, which the firewall doesn't filter, while the tunnel host would
-    # be blocked. Read the app list, not --getappblocked: that reports apps the
-    # firewall has never seen as "permitted".
+    [[ -n "$(cfg TMR_PYTHON)" ]] || die "TMR_PYTHON missing from config.env"
+    # The health check can't catch a firewall block: it connects from this
+    # host, which the firewall doesn't filter, while the tunnel host would be
+    # blocked. Neither query is conclusive, though: --getappblocked calls apps
+    # it has never seen "permitted", and --listapps can omit an allowed binary
+    # (it matches ad-hoc-signed binaries by code hash, so an identical copy
+    # elsewhere is listed instead). A listed path is proof; otherwise a person
+    # has to confirm, and test through the tunnel right after.
     if [[ "$("$FW" --getglobalstate)" == *enabled* ]]; then
         entry=$(grep -A1 -F -- "$real" <<<"$("$FW" --listapps)" || true)
-        [[ "$entry" == *"Allow incoming connections"* ]] \
-            || die "firewall has no allow entry for $real yet (see: bin/switch-python prepare $ver)"
+        if [[ "$entry" == *"Allow incoming connections"* ]]; then
+            echo "firewall: allow entry present"
+        elif (( ${fw_checked:-0} )); then
+            echo "firewall: no entry listed for this path; proceeding on --firewall-checked"
+            echo "          TEST THROUGH THE TUNNEL NOW; if it fails: bin/switch-python activate <old version> --firewall-checked"
+        else
+            die "firewall lists no allow entry for $real. Add it (System Settings > Network > Firewall > Options), then re-run with --firewall-checked and test through the tunnel"
+        fi
     fi
 
     STAGE="$D/.stage"
