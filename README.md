@@ -8,6 +8,9 @@ tunnel, and keeps itself up to date without supervision.
 Upstream is used unmodified as a pinned dependency. This repository adds the
 security layer around it and the machinery to update it safely.
 
+Not affiliated with or endorsed by Cultured Code (makers of Things) or the
+things-mcp project.
+
 ## Security model
 
 The server runs on the Mac that has Things, behind a tunnel or reverse proxy
@@ -22,6 +25,7 @@ on another host (e.g. Cloudflare Tunnel). Each request has to pass:
 | Tool allowlist | 21 tools exposed. Mass edits (`bulk_update_todos`), area administration and UI-only tools are removed, and anything upstream adds later stays hidden. Startup fails if an allowed tool disappears |
 | Error masking | Clients get generic errors: upstream error text can contain the Things URL-scheme auth token |
 | Subprocesses | Every `osascript`/`open` call has a 15 s timeout. Things URLs are opened with `open -g` directly, not through a shell (same fix as hald/things-mcp#76) |
+| Fail closed on upstream drift | The patches above replace upstream internals. Before applying them, startup checks upstream's source: if a patched hook moved, a URL could bypass `execute_url`, or a process could be started another way (e.g. `os.system`), the server refuses to start rather than run unpatched |
 
 ## Unattended updates
 
@@ -53,6 +57,21 @@ upstream versions can add tools.
 CI (GitHub Actions, read-only token, actions pinned by SHA) runs the unit tests
 against the locked dependencies on macOS, checks that the lock matches
 `requirements.in`, checks the lock against OSV weekly, and lints `bin/deploy`.
+
+## Staying in line with upstream
+
+- **Releases in the pinned series** (`things-mcp~=0.8.1`) are deployed
+  automatically after the 3-day cooldown.
+- **A new series** (0.9, 1.0, or a new major of a direct dependency) is a
+  deliberate edit to `requirements.in`. The host checks weekly whether one is
+  installable and files a to-do if so.
+- **Unreleased upstream changes:** a weekly CI job runs the tests against
+  hald/things-mcp `main`. A change that breaks a patch, renames a tool or adds
+  one fails there first.
+- **New upstream tools** stay hidden until reviewed. Each is added to
+  `ALLOWED_TOOLS` or `EXCLUDED_TOOLS`; until then it's logged at startup and
+  reported weekly on the host.
+- **When hald/things-mcp#76 ships,** the duplicate no-shell patch can go.
 
 ## Layout
 

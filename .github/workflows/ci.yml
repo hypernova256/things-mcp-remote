@@ -51,6 +51,34 @@ jobs:
       - name: Known vulnerabilities in the lock file (OSV)
         run: python3 -I check_vulns.py requirements.txt
 
+  # Early warning: the same tests against unreleased hald/things-mcp main, so an
+  # upstream change that would break the hardening patches, add a tool, or rename
+  # one fails here (GitHub emails the failure) before it is ever released.
+  # Scheduled/manual only, so it never blocks a push; unpinned on purpose.
+  upstream-main:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install the lock, then things-mcp from upstream main
+        run: |
+          uv venv --python 3.14.9 .venv
+          uv pip install --python .venv/bin/python --require-hashes -r requirements.txt
+          uv pip install --python .venv/bin/python "things-mcp @ git+https://github.com/hald/things-mcp@main"
+          echo "upstream main: $(git ls-remote https://github.com/hald/things-mcp refs/heads/main | cut -c1-12)"
+          uv pip list --python .venv/bin/python | grep -iE '^(things-mcp|fastmcp|things-py) '
+
+      - name: Unit tests against upstream main
+        run: .venv/bin/python -m unittest discover -s tests -v
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

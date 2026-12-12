@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,6 +65,59 @@ class TokenTest(unittest.TestCase):
         path = self.token_file("t" * 42, 0o600)
         with mock.patch.object(server, "TOKEN_FILE", path), self.assertRaises(SystemExit):
             server.load_token()
+
+
+class UpstreamHookTest(unittest.TestCase):
+    """build_app() must refuse to start when its patches would silently not apply."""
+
+    MCP = types.SimpleNamespace(_mask_error_details=False)
+
+    def problems(self, sources=None, mcp=None, **url_scheme):
+        ns = {"execute_url": lambda url: None, "subprocess": subprocess, **url_scheme}
+        sources = {"server": "url_scheme.execute_url(url)\n"} if sources is None else sources
+        return server.upstream_hook_problems(mcp or self.MCP, types.SimpleNamespace(**ns), sources)
+
+    def test_current_upstream_source_passes(self):
+        self.assertEqual(self.problems(server.upstream_sources()), [])
+
+    def test_missing_hooks_are_reported(self):
+        self.assertTrue(self.problems(mcp=object()))
+        self.assertTrue(self.problems(execute_url=None))
+        self.assertTrue(self.problems(subprocess=types.SimpleNamespace()))
+
+    def test_bypassing_execute_url_is_reported(self):
+        for src in ("from .url_scheme import execute_url\nexecute_url(u)\n",
+                    "from things_mcp.url_scheme import construct_url, execute_url\n",
+                    "run = execute_url\n"):
+            with self.subTest(src=src):
+                self.assertTrue(self.problems({"server": src}))
+
+    def test_other_ways_to_spawn_are_reported(self):
+        for name, src in (("url_scheme", "os.system(f'open {url}')"),
+                          ("url_scheme", "from subprocess import run"),
+                          ("url_scheme", "subprocess.Popen(['open', url])"),
+                          ("server", "subprocess.run(['open', url])"),
+                          ("server", "things.show(uuid)"),
+                          ("formatters", "import webbrowser")):
+            with self.subTest(name=name, src=src):
+                self.assertTrue(self.problems({name: src}))
+
+    def test_upstream_has_no_unreviewed_tools(self):
+        # Fresh interpreter: build_app() elsewhere in this run removes tools.
+        # Fails in CI's weekly run against upstream main when a tool is added,
+        # which is the cue to put it in ALLOWED_TOOLS or EXCLUDED_TOOLS.
+        out = subprocess.run(
+            [sys.executable, "-I", "-c",
+             "import sys; sys.path.insert(0, sys.argv[1]); import server; "
+             "print(sorted(server.unreviewed_tools(server.upstream_tool_names())))", str(ROOT)],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip().splitlines()[-1]
+        self.assertEqual(out, "[]")
+
+    def test_unreviewed_tools(self):
+        self.assertEqual(
+            server.unreviewed_tools({"get_inbox", "bulk_update_todos", "brand_new"}), {"brand_new"}
+        )
 
 
 class BuildAppTest(unittest.TestCase):
