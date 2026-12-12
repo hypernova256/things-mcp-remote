@@ -69,10 +69,12 @@ activate)
     [[ "$real" != "$(realpath "$OLD_PY")" ]] || die "already running on $ver"
     # Checked here because the health check can't catch it: it connects from
     # this host, which the firewall doesn't filter, while the tunnel host would
-    # be blocked.
+    # be blocked. Read the app list, not --getappblocked: that reports apps the
+    # firewall has never seen as "permitted".
     if [[ "$("$FW" --getglobalstate)" == *enabled* ]]; then
-        grep -q 'is permitted' <<<"$("$FW" --getappblocked "$real")" \
-            || die "firewall doesn't permit $real yet (see: bin/switch-python prepare $ver)"
+        entry=$(grep -A1 -F -- "$real" <<<"$("$FW" --listapps)" || true)
+        [[ "$entry" == *"Allow incoming connections"* ]] \
+            || die "firewall has no allow entry for $real yet (see: bin/switch-python prepare $ver)"
     fi
 
     STAGE="$D/.stage"
