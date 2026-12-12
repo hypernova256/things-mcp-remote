@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# Deploy and update the Things MCP server in place, with automatic rollback.
+#
+# Runs unattended (nightly) inside the install directory, which is a git
+# checkout of this repository. Two phases, each its own transaction:
+#
+#  1. Code: move to origin/main, but only if every new commit is signed by a key
+#     in ~/.config/things-mcp-remote/allowed_signers, or changes nothing that
+#     runs here (CI, tests, docs; e.g. a Dependabot PR merged on GitHub). That
+#     file lives outside the repo, so a commit can't vouch for itself, and an
+#     unverified commit's code is never run. A push to GitHub alone, by
+#     anyone, deploys nothing.
+#  2. Dependencies: resolve the newest versions allowed by requirements.in that
+#     are at least MIN_AGE old (cooldown waived when the running set has a known
+#     vulnerability), refuse a staged set with known vulnerabilities, then
+#     commit the new lock file signed with the deploy key and push it.
+#
+# Each phase builds a staged venv when the lock changes, runs the server's
+# startup checks against the staged code, swaps it in, restarts the service and
+# runs healthcheck.py; if that fails, the previous code and venv are restored.
+#
+# The interpreter is never changed here: the macOS firewall exception and Full
+# Disk Access are tied to its path.
+#
+# Settings come from config.env (see config.env.example): TMR_LAUNCHD_LABEL,
+# TMR_PYTHON, TMR_DEPLOY_KEY.
+#
+# Usage: bin/deploy [--dry-run]
+
+set -euo pipefail
+
+D="$(cd "$(dirname "$0")/.." && pwd -P)"
+SIGNERS="$HOME/.config/things-mcp-remote/allowed_signers"
+MIN_AGE="3 days"
+BOT_NAME="things-mcp-remote deploy"
+BOT_EMAIL="deploy@things-mcp-remote.invalid"
+# Paths that never run on the host; unsigned commits may change only these.
+NON_RUNTIME='^(\.github/|tests/|docs/|README\.md$|LICENSE$|SECURITY\.md$|config\.env\.example$|launchd/)'
+export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Private uv cache: nothing else holds its lock, so it can be pruned every run
+# (the shared ~/.cache/uv is locked by long-running uvx servers).
+export UV_CACHE_DIR="$D/.uv-cache"
+
+DRY_RUN=0
+case "${1:-}" in
+    --dry-run) DRY_RUN=1 ;;
+    "") ;;
+    *) echo "usage: deploy [--dry-run]" >&2; exit 2 ;;
+esac
+
+die() { echo "!! $*" >&2; exit 1; }
+cfg() { sed -n "s/^$1=//p" "$D/config.env" | tail -1; }
+
+cd "$D"
+[[ -f config.env ]] || die "$D/config.env missing (see config.env.example)"
+LABEL=$(cfg TMR_LAUNCHD_LABEL)
+PY=$(cfg TMR_PYTHON)
+DEPLOY_KEY=$(cfg TMR_DEPLOY_KEY)
+[[ -n "$LABEL" ]] || die "TMR_LAUNCHD_LABEL not set in config.env"
+[[ -x "$PY" ]] || die "TMR_PYTHON not executable: $PY"
+[[ -f "$DEPLOY_KEY" ]] || die "TMR_DEPLOY_KEY not found: $DEPLOY_KEY"
+[[ -f "$SIGNERS" ]] || die "$SIGNERS missing"
+SVC="gui/$(id -u)/$LABEL"
+
+STAGE="$D/.stage"
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+cleanup() {
+    rm -rf "$STAGE"
+    uv cache prune -q 2>/dev/null || true
+}
+trap cleanup EXIT
+
+pins() { grep -E '^[A-Za-z0-9_.-]+==' "$1" || true; }
+show_changes() { sed -e 's/^< /  - /' -e 's/^> /  + /' -e 's/ \\$//'; }
+
+# Startup checks (tool allowlist, token file) with the code in $2 on python $1.
+startup_check() {
+    echo "== startup checks against staged code"
+    "$1" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import server; server.build_app(); print("build_app ok")' "$2" 2>&1 \
+        | grep -v ' INFO '
+}
+
+# Vulnerability gate, then build $STAGE/.venv from lock file $1 and run the
+# startup checks with the code in $2. Functions called in a condition run
+# without errexit, hence the explicit `|| return 1`.
+stage_venv() {
+    local lock=$1 src=$2 rc=0
+    echo "== vulnerability check (staged)"
+    /usr/bin/python3 -I "$src/check_vulns.py" "$lock" || rc=$?
+    if (( rc != 0 )); then
+        (( rc == 1 )) && echo "staged set has known vulnerabilities; not deploying" >&2
+        return 1
+    fi
+    echo "== building staged venv"
+    rm -rf "$STAGE/.venv"
+    uv venv -q --python "$PY" "$STAGE/.venv" || return 1
+    uv pip install -q --python "$STAGE/.venv/bin/python" --require-hashes -r "$lock" || return 1
+    startup_check "$STAGE/.venv/bin/python" "$src" || return 1
+}
+
+swap_in_venv() {
+    rm -rf .venv.prev
+    mv .venv .venv.prev
+    mv "$STAGE/.venv" .venv
+}
+
+restore_venv() {
+    rm -rf .venv.failed
+    mv .venv .venv.failed
+    mv .venv.prev .venv
+}
+
+restart_and_check() {
+    launchctl kickstart -k "$SVC"
+    echo "== health check"
+    .venv/bin/python -I healthcheck.py
+}
+
+after_rollback() {
+    restart_and_check || echo "!! rollback also unhealthy; check the service log" >&2
+    exit 1
+}
+
+# Commits in range $1 that are neither signed by an allowed key nor confined to
+# non-runtime paths (each compared with its first parent).
+untrusted_commits() {
+    local c status files
+    git -c gpg.ssh.allowedSignersFile="$SIGNERS" log --format='%H %G?' "$1" \
+    | while read -r c status; do
+        [[ "$status" == G ]] && continue
+        if ! files=$(git diff --name-only "$c^" "$c" 2>/dev/null); then
+            echo "$c (unsigned root commit)"; continue
+        fi
+        [[ -z "$files" ]] && continue
+        if grep -qvE "$NON_RUNTIME" <<<"$files"; then
+            echo "$c (signature: $status; changes runtime files)"
+        fi
+    done
+}
+
+push_main() {
+    echo "== pushing to origin/main"
+    git push -q origin HEAD:main
+}
+
+# --- Phase 1: code from origin/main ---------------------------------------------
+echo "== fetching origin/main"
+git fetch -q origin main
+OLD=$(git rev-parse HEAD)
+NEW=$(git rev-parse origin/main)
+git diff --quiet HEAD || die "tracked files modified in $D; refusing to deploy over local edits"
+
+if [[ "$OLD" != "$NEW" ]]; then
+    BASE=$(git merge-base "$OLD" "$NEW") || die "no common history with origin/main"
+    # Commits only here can only be lock updates from phase 2 that failed to
+    # push. Anything else means origin's history was rewritten: stop.
+    foreign=$(git log --format='%H %ae' "$NEW..$OLD" | awk -v bot="$BOT_EMAIL" '$2 != bot')
+    [[ -z "$foreign" ]] || die "local commits missing from origin/main (history rewritten?): $foreign"
+
+    if [[ "$BASE" == "$NEW" ]]; then
+        echo "origin/main is behind (unpushed lock update)"
+        (( DRY_RUN )) || push_main
+    else
+        bad=$(untrusted_commits "$BASE..$NEW")
+        [[ -z "$bad" ]] || die "untrusted commits on origin/main; not deploying:
+$bad"
+        echo "== deploying $(git rev-parse --short "$OLD") -> $(git rev-parse --short "$NEW")"
+        git log --format='  %h %s' "$BASE..$NEW"
+
+        src="$STAGE/src"
+        mkdir -p "$src"
+        git archive "$NEW" | tar -x -C "$src"
+        cp config.env "$src/"
+        lock_changed=0
+        git diff --quiet "$OLD" "$NEW" -- requirements.txt || lock_changed=1
+        if (( lock_changed )); then
+            stage_venv "$src/requirements.txt" "$src" || die "staged deploy failed; nothing changed"
+        else
+            startup_check .venv/bin/python "$src" || die "startup checks failed; nothing changed"
+        fi
+
+        if (( DRY_RUN )); then
+            echo "(dry run) code deploy passed; nothing swapped"
+        else
+            # Drops any unpushed lock commit too; phase 2 re-resolves.
+            git reset -q --hard "$NEW"
+            (( lock_changed )) && swap_in_venv
+            if restart_and_check; then
+                echo "code deployed"
+            else
+                echo "== health check FAILED; rolling back code" >&2
+                git reset -q --hard "$OLD"
+                (( lock_changed )) && restore_venv
+                after_rollback
+            fi
+        fi
+    fi
+else
+    echo "code up to date"
+fi
+
+# --- Phase 2: dependency updates ------------------------------------------------
+echo "== vulnerability check (running)"
+vrc=0
+/usr/bin/python3 -I check_vulns.py requirements.txt || vrc=$?
+cooldown=1
+if (( vrc == 1 )); then
+    echo "running set is vulnerable: release-age cooldown waived"
+    cooldown=0
+else
+    # 0 = clean; 2 = check failed, so unknown: keep the safer default.
+    echo "release-age cooldown: $MIN_AGE"
+fi
+
+echo "== resolving"
+age_args=()
+(( cooldown )) && age_args=(--exclude-newer "$MIN_AGE")
+# Fixed header: uv would otherwise record this host's absolute paths in a file
+# that gets pushed.
+uv pip compile -q --python "$PY" --generate-hashes --upgrade ${age_args[@]+"${age_args[@]}"} \
+    --custom-compile-command "bin/deploy (uv pip compile --generate-hashes --upgrade requirements.in)" \
+    requirements.in -o "$STAGE/requirements.txt"
+changes=$(diff <(pins requirements.txt) <(pins "$STAGE/requirements.txt") | grep -E '^[<>]' || true)
+if [[ -z "$changes" ]]; then
+    echo "dependencies up to date"
+    exit 0
+fi
+echo "$changes" | show_changes
+
+if (( cooldown )); then
+    downgrades=$(.venv/bin/python -I - requirements.txt "$STAGE/requirements.txt" <<'PY'
+import re, sys
+from packaging.version import Version
+pin = re.compile(r"^([A-Za-z0-9_.\-]+)==([^\s;\\]+)")
+def pins(path):
+    return {re.sub(r"[-_.]+", "-", m[1]).lower(): m[2]
+            for line in open(path) if (m := pin.match(line))}
+old, new = pins(sys.argv[1]), pins(sys.argv[2])
+for name in sorted(old.keys() & new.keys()):
+    if Version(new[name]) < Version(old[name]):
+        print(f"  {name} {old[name]} (installed) is newer than the cooldown allows")
+PY
+    )
+    if [[ -n "$downgrades" ]]; then
+        echo "$downgrades"
+        echo "waiting until installed releases are older than $MIN_AGE; nothing changed"
+        exit 0
+    fi
+fi
+
+stage_venv "$STAGE/requirements.txt" "$D" || die "staged upgrade failed; nothing changed"
+if (( DRY_RUN )); then
+    echo "(dry run) staged upgrade passed; nothing swapped"
+    exit 0
+fi
+
+cp "$STAGE/requirements.txt" requirements.txt
+swap_in_venv
+if ! restart_and_check; then
+    echo "== health check FAILED; rolling back dependencies" >&2
+    git checkout -q -- requirements.txt
+    restore_venv
+    after_rollback
+fi
+echo "dependencies upgraded; previous venv kept at .venv.prev"
+
+git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" \
+    -c gpg.format=ssh -c user.signingkey="$DEPLOY_KEY" -c commit.gpgsign=true \
+    commit -q -m "Update locked dependencies" -m "$(echo "$changes" | show_changes)" -- requirements.txt
+# Deployed either way; a failed push is retried at the start of the next run.
+push_main || die "deployed, but pushing the lock update failed; will retry next run"

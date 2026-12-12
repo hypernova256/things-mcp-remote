@@ -1,0 +1,10 @@
+# GitHub Actions only (pinned by SHA). Python dependencies are updated on the
+# host by bin/deploy (cooldown + vulnerability gate + health check), so pip
+# update PRs would only duplicate that. A PR that touches only .github/ may be
+# merged on GitHub: bin/deploy accepts unsigned commits outside runtime files.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

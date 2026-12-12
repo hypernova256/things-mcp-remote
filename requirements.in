@@ -1,0 +1,8 @@
+# Allowed upgrade range; ./upgrade resolves the newest within it.
+# A major/minor series bump is a deliberate edit here (re-review the tool list).
+things-mcp~=0.8.1
+# 4.x is blocked upstream: things-mcp 0.8.2 requires fastmcp<4 (2026-12-06).
+fastmcp~=3.4.0
+# 1.x adopted 2026-12-06: all 16 read tools gave identical output vs 0.0.15,
+# except get_upcoming now also lists repeating to-dos (as the Things app does).
+things-py~=1.1

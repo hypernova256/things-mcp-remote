@@ -1,0 +1,10 @@
+# Host-local state; never committed.
+/config.env
+/python/
+/.venv/
+/.venv.*/
+/.stage/
+/.uv-cache/
+*.prev
+__pycache__/
+.DS_Store

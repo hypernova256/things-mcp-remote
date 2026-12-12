@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to ~/Library/LaunchAgents/<label>.plist, replace /Users/you and the
+     label (must match TMR_LAUNCHD_LABEL), then:
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.example.things-mcp-remote</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/you/.local/share/things-mcp-remote/.venv/bin/python</string>
+		<string>-I</string>
+		<string>/Users/you/.local/share/things-mcp-remote/server.py</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/you/.local/share/things-mcp-remote</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>FASTMCP_MASK_ERROR_DETAILS</key>
+		<string>true</string>
+		<key>PATH</key>
+		<string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+	</dict>
+	<!-- Things' database and URL scheme need the logged-in GUI session. -->
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<!-- 077: the log may contain client IPs and user agents. -->
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/you/Library/Logs/things-mcp-remote.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/you/Library/Logs/things-mcp-remote.log</string>
+</dict>
+</plist>

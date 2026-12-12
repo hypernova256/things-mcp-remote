@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so a newly published advisory against the lock file shows up
+    # even when nothing is pushed.
+    - cron: "23 10 * * 1"
+  workflow_dispatch:
+
+# Read-only token; nothing here writes to the repo or deploys anywhere.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # macOS, like the host: upstream drives Things through macOS tools.
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install the locked dependencies (hash-checked)
+        run: |
+          uv venv --python 3.14.9 .venv
+          uv pip install --python .venv/bin/python --require-hashes -r requirements.txt
+
+      - name: Unit tests
+        run: .venv/bin/python -m unittest discover -s tests -v
+
+      - name: Lock file matches requirements.in
+        run: |
+          lock="$RUNNER_TEMP/requirements.txt"
+          cp requirements.txt "$lock"
+          uv pip compile -q --python .venv/bin/python --generate-hashes requirements.in -o "$lock" \
+            --custom-compile-command "bin/deploy (uv pip compile --generate-hashes --upgrade requirements.in)"
+          diff <(grep -E '^[A-Za-z0-9_.-]+==' requirements.txt) <(grep -E '^[A-Za-z0-9_.-]+==' "$lock")
+
+      - name: Known vulnerabilities in the lock file (OSV)
+        run: python3 -I check_vulns.py requirements.txt
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        run: shellcheck bin/deploy
