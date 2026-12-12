@@ -35,7 +35,7 @@ jobs:
 
       - name: Install the locked dependencies (hash-checked)
         run: |
-          uv venv --python 3.14.9 .venv
+          uv venv --python "$(cat .python-version)" .venv
           uv pip install --python .venv/bin/python --require-hashes -r requirements.txt
 
       - name: Unit tests
@@ -71,7 +71,7 @@ jobs:
 
       - name: Install the lock, then things-mcp from upstream's default branch
         run: |
-          uv venv --python 3.14.9 .venv
+          uv venv --python "$(cat .python-version)" .venv
           uv pip install --python .venv/bin/python --require-hashes -r requirements.txt
           uv pip install --python .venv/bin/python "things-mcp @ git+https://github.com/hald/things-mcp"
           echo "upstream HEAD: $(git ls-remote https://github.com/hald/things-mcp HEAD | cut -c1-12)"
@@ -89,4 +89,4 @@ jobs:
           persist-credentials: false
 
       - name: shellcheck
-        run: shellcheck bin/deploy
+        run: shellcheck bin/deploy bin/switch-python

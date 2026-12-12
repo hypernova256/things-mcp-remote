@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Move the server to another CPython release, with rollback.
+#
+# bin/deploy can't do this: Full Disk Access (to read Things' database) and the
+# application-firewall exception belong to one interpreter path, and granting
+# them takes a person (System Settings, sudo). So it is two steps:
+#
+#   bin/switch-python prepare 3.14.11    install it next to the current one and
+#                                        print the two grants to make for it
+#   bin/switch-python activate 3.14.11   check the firewall grant, rebuild the
+#                                        venv on it from the lock, point
+#                                        TMR_PYTHON at it, restart and run
+#                                        healthcheck.py (its real Things read
+#                                        proves Full Disk Access); roll back if
+#                                        anything fails
+#
+# The old interpreter stays for rollback. Once the new one has run for a while,
+# delete its directory under python/ and remove its two grants.
+
+set -euo pipefail
+
+D="$(cd "$(dirname "$0")/.." && pwd -P)"
+FW=/usr/libexec/ApplicationFirewall/socketfilterfw
+export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export UV_CACHE_DIR="$D/.uv-cache"
+
+die() { echo "!! $*" >&2; exit 1; }
+cfg() { sed -n "s/^$1=//p" "$D/config.env" | tail -1; }
+usage() { echo "usage: switch-python prepare|activate <version, e.g. 3.14.11>" >&2; exit 2; }
+
+[[ $# == 2 ]] || usage
+action=$1 ver=$2
+[[ "$ver" =~ ^3\.[0-9]+\.[0-9]+$ ]] || usage
+cd "$D"
+[[ -f config.env ]] || die "$D/config.env missing"
+LABEL=$(cfg TMR_LAUNCHD_LABEL)
+OLD_PY=$(cfg TMR_PYTHON)
+[[ -n "$LABEL" && -x "$OLD_PY" ]] || die "TMR_LAUNCHD_LABEL / TMR_PYTHON not set up in config.env"
+NEW_DIR="$D/python/cpython-$ver-macos-aarch64-none"
+NEW_PY="$NEW_DIR/bin/python${ver%.*}"
+
+case "$action" in
+prepare)
+    if [[ ! -x "$NEW_PY" ]]; then
+        # --no-bin: no python3.x shims in ~/.local/bin; this copy is private.
+        uv python install --no-bin --install-dir "$D/python" "$ver"
+    fi
+    [[ -x "$NEW_PY" ]] || die "expected $NEW_PY after install"
+    real=$(realpath "$NEW_PY")
+    cat <<EOF
+
+Installed: $real
+
+Grant it, then run: bin/switch-python activate $ver
+
+1. Full Disk Access (needs the GUI, e.g. over Screen Sharing):
+   System Settings > Privacy & Security > Full Disk Access > "+"
+   Cmd-Shift-G, paste the path above, Open; make sure its switch is on.
+
+2. Application firewall (the tunnel host connects to it):
+   sudo $FW --add "$real"
+   sudo $FW --unblockapp "$real"
+EOF
+    ;;
+
+activate)
+    [[ -x "$NEW_PY" ]] || die "not installed; run: bin/switch-python prepare $ver"
+    real=$(realpath "$NEW_PY")
+    [[ "$real" != "$(realpath "$OLD_PY")" ]] || die "already running on $ver"
+    # Checked here because the health check can't catch it: it connects from
+    # this host, which the firewall doesn't filter, while the tunnel host would
+    # be blocked.
+    if [[ "$("$FW" --getglobalstate)" == *enabled* ]]; then
+        grep -q 'is permitted' <<<"$("$FW" --getappblocked "$real")" \
+            || die "firewall doesn't permit $real yet (see: bin/switch-python prepare $ver)"
+    fi
+
+    STAGE="$D/.stage"
+    rm -rf "$STAGE"
+    mkdir -p "$STAGE"
+    trap 'rm -rf "$STAGE"' EXIT
+    echo "== building venv on $ver"
+    uv venv -q --python "$real" "$STAGE/.venv"
+    uv pip install -q --python "$STAGE/.venv/bin/python" --require-hashes -r requirements.txt
+    echo "== startup checks"
+    "$STAGE/.venv/bin/python" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import server; server.build_app(); print("build_app ok")' "$D" 2>&1 \
+        | grep -v ' INFO '
+
+    echo "== switching"
+    cp -p config.env "$STAGE/config.env.prev"
+    rm -rf .venv.prev
+    mv .venv .venv.prev
+    mv "$STAGE/.venv" .venv
+    sed -i '' "s|^TMR_PYTHON=.*|TMR_PYTHON=$real|" config.env
+    if launchctl kickstart -k "gui/$(id -u)/$LABEL" && .venv/bin/python -I healthcheck.py; then
+        echo "running on $ver; old venv kept at .venv.prev"
+        echo "the old interpreter stays under python/ until you remove it and its grants"
+        exit 0
+    fi
+    echo "== health check FAILED (Full Disk Access not granted?); rolling back" >&2
+    rm -rf .venv.failed
+    mv .venv .venv.failed
+    mv .venv.prev .venv
+    cp -p "$STAGE/config.env.prev" config.env
+    launchctl kickstart -k "gui/$(id -u)/$LABEL"
+    .venv/bin/python -I healthcheck.py || echo "!! rollback also unhealthy; check the service log" >&2
+    exit 1
+    ;;
+
+*) usage ;;
+esac

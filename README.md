@@ -54,6 +54,13 @@ firewall exception and Full Disk Access are granted to it alone and never move.
 A major version bump is a deliberate edit to `requirements.in`, because new
 upstream versions can add tools.
 
+**Interpreter updates** can't be unattended: the two grants belong to one
+binary path and take a person to give. `bin/switch-python prepare <version>`
+installs a new CPython alongside and prints the grants to make;
+`bin/switch-python activate <version>` checks the firewall grant, rebuilds the
+venv on it, restarts, and rolls back if the health check (which proves Full
+Disk Access) fails. `.python-version` is the version CI tests with.
+
 CI (GitHub Actions, read-only token, actions pinned by SHA) runs the unit tests
 against the locked dependencies on macOS, checks that the lock matches
 `requirements.in`, checks the lock against OSV weekly, and lints `bin/deploy`.
@@ -81,6 +88,8 @@ against the locked dependencies on macOS, checks that the lock matches
 | `healthcheck.py` | End-to-end check of the running server (stdlib only) |
 | `check_vulns.py` | Checks a lock file against the OSV database (stdlib only) |
 | `bin/deploy` | Verified code deploys and dependency updates with rollback |
+| `bin/switch-python` | Moves the server to a new CPython release, with rollback |
+| `.python-version` | CPython version for CI (and new installs) |
 | `requirements.in` / `requirements.txt` | Allowed ranges / hash-locked set |
 | `config.env.example` | Host settings; copy to `config.env` (untracked) |
 | `launchd/` | LaunchAgent template |
@@ -90,8 +99,8 @@ against the locked dependencies on macOS, checks that the lock matches
 ```sh
 git clone https://github.com/hypernova256/things-mcp-remote ~/.local/share/things-mcp-remote
 cd ~/.local/share/things-mcp-remote
-uv python install 3.14.9 --install-dir ./python     # dedicated interpreter
-uv venv --python python/cpython-3.14.9-*/bin/python3.14 .venv
+uv python install --no-bin --install-dir ./python "$(cat .python-version)"  # dedicated interpreter
+uv venv --python python/cpython-*/bin/python3.14 .venv
 uv pip install --python .venv/bin/python --require-hashes -r requirements.txt
 cp config.env.example config.env                    # then edit it
 ```
