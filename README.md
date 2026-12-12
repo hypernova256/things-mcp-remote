@@ -66,7 +66,7 @@ against the locked dependencies on macOS, checks that the lock matches
   deliberate edit to `requirements.in`. The host checks weekly whether one is
   installable and files a to-do if so.
 - **Unreleased upstream changes:** a weekly CI job runs the tests against
-  hald/things-mcp `main`. A change that breaks a patch, renames a tool or adds
+  hald/things-mcp's default branch. A change that breaks a patch, renames a tool or adds
   one fails there first.
 - **New upstream tools** stay hidden until reviewed. Each is added to
   `ALLOWED_TOOLS` or `EXCLUDED_TOOLS`; until then it's logged at startup and
