@@ -112,7 +112,9 @@ restore_venv() {
 }
 
 restart_and_check() {
-    launchctl kickstart -k "$SVC"
+    # Explicit: errexit is off here (callers use this as a condition), and a
+    # failed restart would leave the old process to pass the health check.
+    launchctl kickstart -k "$SVC" || return 1
     echo "== health check"
     .venv/bin/python -I healthcheck.py
 }
