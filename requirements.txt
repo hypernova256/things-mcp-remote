@@ -263,9 +263,9 @@ cryptography==51.0.1 \
     #   authlib
     #   joserfc
     #   pyjwt
-cyclopts==5.7.4 \
-    --hash=sha256:3923875e48cc244875f1fded69c804645ffa8625b350309bbfd8cd8f3be54b1a \
-    --hash=sha256:f53dc57356c3d65aa0ae54e255fb5efc72d3c6171919454375120da6ef41bd46
+cyclopts==5.7.5 \
+    --hash=sha256:61bf2f1a548921909d1712eb969009bc7010e955933512be5d20ffca05d48dec \
+    --hash=sha256:f036825c3edfab58290deb72c3f66fa55e150cb409c7589a4799ea2babf903d4
     # via fastmcp-slim
 dnspython==2.9.2 \
     --hash=sha256:8d4d39a513e649d634004ce4d39ade2352efcea472a0247535a5c2d18a9d7ba9 \
@@ -283,15 +283,15 @@ exceptiongroup==1.3.2 \
     --hash=sha256:41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af \
     --hash=sha256:ca82e69f0cb535fbde934885744b67669a3efddd50fe7bc00d3398839fcaddec
     # via fastmcp-slim
-fastmcp==3.4.13 \
-    --hash=sha256:19ba33b067147063f95fdf51f8421e6675f8d9ab27676e10d939452af175d8f5 \
-    --hash=sha256:ea454d4908508bf14c0e8651d8a6e792650aa79d0536daaf3c60984ca1d57525
+fastmcp==3.4.14 \
+    --hash=sha256:24a2df51fe0079e8b63ace61d805f1f5a96539cd7371685d4fd411860f4ad4ee \
+    --hash=sha256:2ee0ae1b52db62af24fbd5544e6416feef4330b181f4d11a41f45248fd3bdb4f
     # via
     #   -r requirements.in
     #   things-mcp
-fastmcp-slim==3.4.13 \
-    --hash=sha256:178013318ac1ca536973bff1d9e55643a67a310c94e09ede91a53bcaa987bea8 \
-    --hash=sha256:954c96355c3e09dc053cfcfc6f26cde5c4ea95e231a5f7d9b1dbc73eb80909c8
+fastmcp-slim==3.4.14 \
+    --hash=sha256:35a0faef9d27e7196ac08f48813a8db5e146026cb80898e940989a8f6e623371 \
+    --hash=sha256:5b566d30cb2c8deb8b21bb13173fb540d421ed7f6568673dd05ee58e829e0e7d
     # via fastmcp
 griffelib==2.4.1 \
     --hash=sha256:40c028dd2e623f464423f0e11e3c553158f1cf4f1368239a370534d73e1407ff \
