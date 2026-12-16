@@ -283,15 +283,15 @@ exceptiongroup==1.3.2 \
     --hash=sha256:41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af \
     --hash=sha256:ca82e69f0cb535fbde934885744b67669a3efddd50fe7bc00d3398839fcaddec
     # via fastmcp-slim
-fastmcp==3.4.14 \
-    --hash=sha256:24a2df51fe0079e8b63ace61d805f1f5a96539cd7371685d4fd411860f4ad4ee \
-    --hash=sha256:2ee0ae1b52db62af24fbd5544e6416feef4330b181f4d11a41f45248fd3bdb4f
+fastmcp==3.4.15 \
+    --hash=sha256:47b942257a505e32228ba156b26f4b6a82411797db21d8880f1b8c5262e992f2 \
+    --hash=sha256:6ebdde77b6bd4adc186f4a8af36b4451ef72bda834e6c5456c603fd8a653301e
     # via
     #   -r requirements.in
     #   things-mcp
-fastmcp-slim==3.4.14 \
-    --hash=sha256:35a0faef9d27e7196ac08f48813a8db5e146026cb80898e940989a8f6e623371 \
-    --hash=sha256:5b566d30cb2c8deb8b21bb13173fb540d421ed7f6568673dd05ee58e829e0e7d
+fastmcp-slim==3.4.15 \
+    --hash=sha256:a2d81bf97b6aa06d49c5f4de5c75fa6331dd121e6b8b872f7bdc1c12e24ad331 \
+    --hash=sha256:a68488db71b5ef777212053c9feb22fd6fae3114669bb66916b063ec015d57e3
     # via fastmcp
 griffelib==2.4.1 \
     --hash=sha256:40c028dd2e623f464423f0e11e3c553158f1cf4f1368239a370534d73e1407ff \
@@ -820,9 +820,9 @@ rpds-py==2026.9.1 \
     # via
     #   jsonschema
     #   referencing
-sse-starlette==3.7.1 \
-    --hash=sha256:9a8256e3e80a0fdc8d1dec14f2bb0b3f304c99f23a6d4d26c61ff50145761597 \
-    --hash=sha256:c1bb3af0508c6c24cd4ab6257047654bbec01456a424bed36b36e8020cd7a37f
+sse-starlette==3.7.2 \
+    --hash=sha256:31885cef90bbc1aec78dbad5d2661491a469b97999bd08ca7f2c4e27d55887c6 \
+    --hash=sha256:f5a4e7cce37f2ed317662dfd67c839b1f8091650ae95b69ca9fcb024e2df5557
     # via mcp
 starlette==1.10.0 \
     --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4 \
