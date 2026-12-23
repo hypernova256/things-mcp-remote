@@ -1,5 +1,14 @@
 # things-mcp-remote
 
+> [!WARNING]
+> **Retired (December 2026).** This project is no longer maintained or deployed.
+> Things 3.26 and later include official MCP servers from Cultured Code, both a
+> local one on the Mac and a cloud one. Use those instead:
+> [Using AI Apps with Things](https://culturedcode.com/things/support/articles/8842121/).
+>
+> The code stays here for reference only. Dependencies are no longer updated, so
+> please don't expose it to a network.
+
 A hardened remote front end for [hald/things-mcp](https://github.com/hald/things-mcp):
 it serves the [Things 3](https://culturedcode.com/things/) MCP server over
 Streamable HTTP so remote AI clients (Claude, Grok, …) can use it through a
